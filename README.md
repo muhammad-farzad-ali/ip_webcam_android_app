@@ -5,7 +5,7 @@ network. No account, cloud service, ads, or third-party libraries.
 
 ## Use it
 
-1. Install `dist/SimpleWebcam-1.2.apk` on the phone (Android 4.4 KitKat or newer).
+1. Install `dist/SimpleWebcam-1.3.apk` on the phone (Android 4.4 KitKat or newer).
    You may need to allow "Install unknown apps" for the file manager or browser you use to
    open the APK.
 2. Connect the phone and the viewing device to the same strong Wi-Fi network.
@@ -13,21 +13,27 @@ network. No account, cloud service, ads, or third-party libraries.
 4. Open the address shown in the app, for example `http://192.168.1.20:8080/`, in the other
    device's browser.
 
-Tap **Stop**, leave the app, or turn the screen off to stop the camera and close the server.
-The app keeps the screen awake only while it is streaming.
+Streaming runs in a foreground service with an ongoing notification, so you can leave the app
+or turn the screen off and the webcam keeps running. Tap the notification to return to the app
+and tap **Stop** to end streaming and close the server. The app keeps the screen awake only
+while its screen is in front.
 
 ## How it keeps things small and fast
 
-- **One Activity, one tiny server.** No services, settings screens, database, or preferences.
-- **Battery status on screen.** A single line shows the live battery percentage and power
-  state, such as `Battery: 86% - Charging (USB)`, `Full (AC)`, `Plugged in, not charging`, or
-  `On battery`. It uses Android's built-in battery broadcast, so it needs no extra permission
-  and adds no background work while the screen is closed.
+- **One screen plus one small service.** No settings screen, database, or preferences.
+- **Battery and power status everywhere.** The phone screen and the browser page both show a
+  live line such as `Battery: 76% - Charging (USB)`, `Full (AC)`, `Plugged in, not charging`, or
+  `On battery`. It comes from Android's built-in battery broadcast, needs no extra permission,
+  and the browser page refreshes it through `/battery` every five seconds.
+- **Background streaming without the Activity.** `WebcamService` owns the camera and server.
+  When the app is hidden, the camera switches to a tiny EGL-backed headless preview target so
+  preview callbacks keep flowing while the screen is off. A partial wake lock keeps processing
+  and serving frames in the background.
 - **Android 4.4+ compatible.** Uses the framework `Camera` API directly and the platform
   `Activity`/Holo theme, with zero app dependencies.
 - **Camera and server startup run off the UI thread.** A dedicated `HandlerThread` binds the
-  server, opens the camera, and receives preview callbacks. Encoding never blocks the preview
-  or buttons, and binding a socket never trips Android's main-thread network check.
+  server, opens the camera, and receives preview callbacks. Encoding never blocks the UI, and
+  binding a socket never trips Android's main-thread network check.
 - **Lightweight preview size.** Picks the largest even camera size that fits within 480x360,
   or the smallest available if the camera offers nothing that small. On the SM-G530H this
   selects 352x288 (about one third the pixels of 640x480), cutting encode time and bandwidth.
@@ -41,19 +47,24 @@ The app keeps the screen awake only while it is streaming.
   a multi-second backlog in TCP buffers.
 - **Latest frame only.** The server keeps one JPEG and every viewer receives the same
   pre-encoded bytes.
-- **Built-in HTTP only.** `ServerSocket` on port 8080 serves a small HTML page and individual
-  JPEG responses; there is no web framework or native library.
+- **Built-in HTTP only.** `ServerSocket` on port 8080 serves the page, `/frame` JPEG responses,
+  and the `/battery` text line; there is no web framework or native library.
 
 ## Project layout
 
-- `app/src/main/java/com/farzad/simplewebcam/MainActivity.java` - UI, battery indicator,
-  permission flow, camera lifecycle, frame encoding, and local address detection.
-- `app/src/main/java/com/farzad/simplewebcam/FrameServer.java` - HTTP page and one-shot JPEG
-  frame responses.
+- `app/src/main/java/com/farzad/simplewebcam/MainActivity.java` - screen, camera permission,
+  service binding, preview attachment, and Start/Stop controls.
+- `app/src/main/java/com/farzad/simplewebcam/WebcamService.java` - foreground service, camera
+  lifecycle, frame encoding, battery updates, notification, and local address detection.
+- `app/src/main/java/com/farzad/simplewebcam/FrameServer.java` - HTTP page, JPEG frame
+  responses, and battery status endpoint.
+- `app/src/main/java/com/farzad/simplewebcam/HeadlessPreview.java` - EGL consumer used as the
+  camera preview target in the background.
+- `app/src/main/java/com/farzad/simplewebcam/BatteryStatus.java` - battery/power text formatting.
 - `app/src/main/java/com/farzad/simplewebcam/Nv21Rotator.java` - rotation of NV21 camera frames.
 - `app/src/main/java/com/farzad/simplewebcam/PreviewLayout.java` - centers the preview at the
   camera's aspect ratio.
-- `app/src/main/AndroidManifest.xml` - `CAMERA` and `INTERNET` permissions, launcher Activity.
+- `app/src/main/AndroidManifest.xml` - permissions and the foreground camera service.
 - `app/src/test` - host JVM tests for frame rotation and the HTTP frame server.
 
 ## Build
@@ -70,14 +81,12 @@ The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`. The pac
 release variant with your own signing key.
 
 `./gradlew test` covers NV21 rotation in all directions/round trips, the page and error routes,
-fresh one-frame responses, sequential requests, viewer inactivity, server restart, and port
-release. The Android 4.4/6.0 camera, permission, and lifecycle paths were also verified on
-API 19 and API 23 emulators. Version 1.1 was verified on a real Android 6.0.1 SM-G530H:
-install, runtime camera permission, Start/Stop, Home/relaunch, browser display with automatic
-resume after restart, and USB-forwarded streaming at about 8.4 fps with 288x352 JPEG frames
-averaging roughly 3 KB each. On a weak Wi-Fi link it degraded to about 1 fps without building
-a multi-frame backlog, so video latency stays bounded. Version 1.2 adds the live battery and
-power-status line, verified against the phone's reported battery level and charging state.
+fresh one-frame responses, sequential requests, viewer inactivity, battery status responses,
+server restart, and port release. The camera/server path was also verified on Android 4.4.2
+(API 19) and Android 6.0 (API 23) emulators. Version 1.3 was verified on a real Android 6.0.1
+SM-G530H: foreground and background streaming with the app closed and the screen off, ongoing
+foreground notification, automatic preview switching on return, live battery changes on the
+phone and in `/battery`, browser battery overlay, Start/Stop, and restart.
 
 ### If the video is slow or delayed
 
@@ -95,11 +104,12 @@ Then open `http://127.0.0.1:18080/` on the computer.
 
 ## Limits by design
 
-- Streaming runs only while the app is open and the screen is kept on; there is no background
-  service.
 - Rear camera only, fixed portrait layout, fixed port 8080, no resolution or quality settings.
-- The viewing page uses a few lines of JavaScript to request one frame at a time. No JavaScript
-  runs on the phone.
+- On Android 8+ a persistent foreground notification is required while the camera runs. On
+  newer Android versions, background execution is also subject to the system's battery
+  optimizations and foreground-service rules.
+- The viewing page uses a few lines of JavaScript to request frames and update battery status.
+  No JavaScript runs on the phone.
 - Anyone who can reach the phone on the network can view the frames while it is running. There
   is no login or encryption, because this is intended only for a trusted local network.
 - IPv4 only. The app lists non-loopback, non-point-to-point interface addresses and skips
