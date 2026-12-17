@@ -1,0 +1,16 @@
+# Gradle and Android Studio
+.gradle/
+build/
+**/build/
+local.properties
+*.iml
+.idea/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Local tool downloads
+gradle-8.9-bin.zip
+
+# Packaged APKs are generated locally
+dist/
