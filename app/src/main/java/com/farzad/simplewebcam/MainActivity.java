@@ -34,17 +34,18 @@ import java.util.List;
 
 /**
  * The whole app: previews the rear camera, turns preview frames into JPEGs, and hands them to
- * {@link MjpegServer} for browsers on the local network.
+ * {@link FrameServer} for browsers on the local network.
  */
 public final class MainActivity extends Activity implements SurfaceHolder.Callback, Camera.PreviewCallback {
 
     private static final int PORT = 8080;
     private static final int REQUEST_CAMERA_PERMISSION = 1;
 
-    // Small enough for old phones, large enough to be useful. Prefer a supported size that fits
-    // inside these bounds; if the camera has none, fall back to its smallest size.
-    private static final int MAX_PREVIEW_WIDTH = 640;
-    private static final int MAX_PREVIEW_HEIGHT = 480;
+    // Small enough to encode quickly on old phones and fit through weak Wi-Fi. Prefer a supported
+    // size that fits inside these bounds; if the camera has none, fall back to its smallest size.
+    // A 480x360 ceiling selects 352x288 on the SM-G530H instead of the much heavier 640x480.
+    private static final int MAX_PREVIEW_WIDTH = 480;
+    private static final int MAX_PREVIEW_HEIGHT = 360;
     private static final int JPEG_QUALITY = 65;
     private static final long FRAME_INTERVAL_MS = 100L; // At most 10 encoded frames per second.
 
@@ -65,12 +66,12 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private SurfaceHolder previewHolder;
     private int state = STATE_STOPPED;
     private int sessionId;
-    private MjpegServer server;
+    private FrameServer server;
 
     // Camera-thread state. Camera.open() happens on cameraThread, so preview callbacks and all
     // frame encoding stay off the UI thread.
     private Camera camera;
-    private MjpegServer cameraServer;
+    private FrameServer cameraServer;
     private byte[] rotatedBuffer;
     private int previewWidth;
     private int previewHeight;
@@ -177,13 +178,13 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         }
 
         int displayDegrees = displayDegrees(getWindowManager().getDefaultDisplay().getRotation());
-        final MjpegServer newServer = new MjpegServer(PORT);
+        final FrameServer newServer = new FrameServer(PORT);
 
         final int session = ++sessionId;
         final int selectedCamera = cameraId;
         final int selectedDisplayDegrees = displayDegrees;
         final SurfaceHolder holder = previewHolder;
-        final MjpegServer startedServer = newServer;
+        final FrameServer startedServer = newServer;
 
         server = newServer;
         state = STATE_STARTING;
@@ -203,7 +204,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         sessionId++;
         state = STATE_STOPPED;
 
-        MjpegServer activeServer = server;
+        FrameServer activeServer = server;
         server = null;
         if (activeServer != null) {
             activeServer.stop();
@@ -217,7 +218,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private void startCameraOnWorker(int session, int cameraId, int displayDegrees,
-            SurfaceHolder holder, MjpegServer newServer) {
+            SurfaceHolder holder, FrameServer newServer) {
         releaseCameraOnWorker();
 
         // Binding a ServerSocket on the main thread throws NetworkOnMainThreadException, so the
@@ -283,7 +284,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     private void releaseCameraOnWorker() {
         Camera activeCamera = camera;
-        MjpegServer activeServer = cameraServer;
+        FrameServer activeServer = cameraServer;
         camera = null;
         cameraServer = null; // Stop accepting frames into the server before tearing the camera down.
         rotatedBuffer = null;
@@ -337,7 +338,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 if (session != sessionId || state != STATE_STARTING) {
                     return;
                 }
-                MjpegServer failedServer = server;
+                FrameServer failedServer = server;
                 server = null;
                 if (failedServer != null) {
                     failedServer.stop();
@@ -362,7 +363,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     @Override
     public void onPreviewFrame(byte[] data, Camera cam) {
         try {
-            MjpegServer target = cameraServer;
+            FrameServer target = cameraServer;
             long now = SystemClock.elapsedRealtime();
             if (target != null && data != null && target.hasClients()
                     && now - lastFrameTime >= FRAME_INTERVAL_MS) {
@@ -480,7 +481,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
 
     /**
-     * Picks the largest supported even-sized preview that fits inside 640x480. If the camera
+     * Picks the largest supported even-sized preview that fits inside 480x360. If the camera
      * offers nothing that small, picks its smallest size to keep CPU and bandwidth low.
      */
     static Camera.Size choosePreviewSize(List<Camera.Size> sizes) {

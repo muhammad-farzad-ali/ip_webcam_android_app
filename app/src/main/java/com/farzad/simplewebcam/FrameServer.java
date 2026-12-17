@@ -20,38 +20,50 @@ import java.util.concurrent.atomic.AtomicInteger;
  * A deliberately small HTTP server with two routes:
  *
  * <ul>
- *     <li>{@code GET /} serves a page containing a single image element.</li>
- *     <li>{@code GET /stream} serves MJPEG frames with multipart/x-mixed-replace.</li>
+ *     <li>{@code GET /} serves a page that requests one JPEG at a time.</li>
+ *     <li>{@code GET /frame} waits for the next camera frame and serves that single JPEG.</li>
  * </ul>
  *
- * <p>Only the most recent JPEG is kept. Each viewer reads the latest frame and skips any
- * frames produced while it was still sending, so a slow client can never build a backlog.</p>
+ * <p>The browser requests its next frame only after the previous image has finished loading,
+ * so a slow network can never build a multi-frame backlog in the kernel's TCP buffers.
+ * Viewers share the most recent frame, and only one JPEG is encoded at a time.</p>
  */
-final class MjpegServer {
+final class FrameServer {
 
-    private static final String BOUNDARY = "webcamframe";
     private static final String PAGE =
             "<!doctype html><html><head><meta charset=\"utf-8\">"
                     + "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
                     + "<title>Simple Webcam</title>"
                     + "<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}"
-                    + "img{display:block;width:100%;height:100%;object-fit:contain}</style>"
-                    + "</head><body><img src=\"/stream\" alt=\"Live camera stream\"></body></html>";
+                    + "img{position:absolute;top:0;left:0;width:100%;height:100%;"
+                    + "object-fit:contain;opacity:0}</style>"
+                    + "</head><body>"
+                    + "<img id=\"a\" alt=\"Live camera stream\"><img id=\"b\" alt=\"\">"
+                    + "<script>(function(){"
+                    + "var i=[document.getElementById('a'),document.getElementById('b')],f=0;"
+                    + "function load(){i[1-f].src='/frame?t='+Date.now();}"
+                    + "function show(){var n=1-f;i[n].style.opacity=1;i[f].style.opacity=0;f=n;load();}"
+                    + "function retry(){setTimeout(load,500);}"
+                    + "i[0].onload=show;i[0].onerror=retry;"
+                    + "i[1].onload=show;i[1].onerror=retry;"
+                    + "load();"
+                    + "})();</script></body></html>";
+
     private static final byte[] PAGE_BYTES = PAGE.getBytes(StandardCharsets.US_ASCII);
     private static final byte[] NOT_FOUND_BYTES = "Not found\n".getBytes(StandardCharsets.US_ASCII);
-    private static final byte[] CRLF = "\r\n".getBytes(StandardCharsets.US_ASCII);
-    private static final byte[] STREAM_HEADERS = (
-            "HTTP/1.1 200 OK\r\n"
-                    + "Content-Type: multipart/x-mixed-replace; boundary=" + BOUNDARY + "\r\n"
-                    + "Cache-Control: no-store, no-cache, must-revalidate\r\n"
-                    + "Pragma: no-cache\r\n"
-                    + "Connection: close\r\n"
-                    + "\r\n").getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] BAD_REQUEST_BYTES = "Bad request\n".getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] METHOD_NOT_ALLOWED_BYTES =
+            "Method not allowed\n".getBytes(StandardCharsets.US_ASCII);
 
     private static final int MAX_LINE_LENGTH = 2048;
     private static final int MAX_HEADER_LINES = 64;
     private static final int REQUEST_TIMEOUT_MS = 5000;
     private static final int CLIENT_BUFFER_BYTES = 16 * 1024;
+
+    // Keep encoding briefly after a request completes so the next frame can follow immediately
+    // instead of waiting for a new request to arrive. Encoding stops soon after the page closes
+    // or is hidden and stops requesting frames.
+    private static final long CLIENT_GRACE_NANOS = 500_000_000L;
 
     private final int port;
     private final Object frameLock = new Object();
@@ -59,12 +71,13 @@ final class MjpegServer {
     private final AtomicInteger nextClientId = new AtomicInteger();
 
     private volatile boolean running;
+    private volatile long lastClientActivityNanos;
     private ServerSocket serverSocket;
     private Thread acceptThread;
     private byte[] latestFrame;
     private long frameSequence;
 
-    MjpegServer(int port) {
+    FrameServer(int port) {
         this.port = port;
     }
 
@@ -90,6 +103,7 @@ final class MjpegServer {
                 serverSocket = socket;
                 acceptThread = newAcceptThread;
                 running = true;
+                lastClientActivityNanos = 0L;
                 synchronized (frameLock) {
                     latestFrame = null;
                     frameSequence = 0L;
@@ -103,6 +117,7 @@ final class MjpegServer {
                 synchronized (this) {
                     if (serverSocket == socket) {
                         serverSocket = null;
+                        acceptThread = null;
                         running = false;
                     }
                 }
@@ -123,6 +138,7 @@ final class MjpegServer {
             serverSocket = null;
             accepting = acceptThread;
             acceptThread = null;
+            lastClientActivityNanos = 0L;
         }
 
         synchronized (frameLock) {
@@ -150,8 +166,20 @@ final class MjpegServer {
         }
     }
 
+    /**
+     * True while a viewer is connected or has requested a frame recently. The camera worker uses
+     * this to skip JPEG encoding entirely when nobody is watching.
+     */
     boolean hasClients() {
-        return !clients.isEmpty();
+        if (!clients.isEmpty()) {
+            return true;
+        }
+        long lastActivity = lastClientActivityNanos;
+        if (lastActivity == 0L) {
+            return false;
+        }
+        long idleNanos = System.nanoTime() - lastActivity;
+        return idleNanos >= 0L && idleNanos < CLIENT_GRACE_NANOS;
     }
 
     void publishFrame(byte[] jpeg) {
@@ -183,6 +211,7 @@ final class MjpegServer {
                     break;
                 }
                 clients.add(client);
+                lastClientActivityNanos = System.nanoTime();
             }
 
             final Socket accepted = client;
@@ -216,13 +245,12 @@ final class MjpegServer {
 
             String[] parts = requestLine.split(" ");
             if (parts.length < 2) {
-                writeSimpleResponse(client, "400 Bad Request", "text/plain; charset=utf-8",
-                        "Bad request\n".getBytes(StandardCharsets.US_ASCII));
+                writeResponse(client, "400 Bad Request", "text/plain; charset=utf-8", BAD_REQUEST_BYTES);
                 return;
             }
             if (!"GET".equals(parts[0])) {
-                writeSimpleResponse(client, "405 Method Not Allowed", "text/plain; charset=utf-8",
-                        "Method not allowed\n".getBytes(StandardCharsets.US_ASCII));
+                writeResponse(client, "405 Method Not Allowed", "text/plain; charset=utf-8",
+                        METHOD_NOT_ALLOWED_BYTES);
                 return;
             }
 
@@ -233,60 +261,54 @@ final class MjpegServer {
             }
 
             if ("/".equals(path)) {
-                writeSimpleResponse(client, "200 OK", "text/html; charset=utf-8", PAGE_BYTES);
-            } else if ("/stream".equals(path)) {
-                stream(client);
+                writeResponse(client, "200 OK", "text/html; charset=utf-8", PAGE_BYTES);
+            } else if ("/frame".equals(path)) {
+                writeFrame(client);
             } else {
-                writeSimpleResponse(client, "404 Not Found", "text/plain; charset=utf-8", NOT_FOUND_BYTES);
+                writeResponse(client, "404 Not Found", "text/plain; charset=utf-8", NOT_FOUND_BYTES);
             }
         } catch (IOException ignored) {
             // The client disconnected or sent an unreadable request.
         } finally {
             clients.remove(client);
+            lastClientActivityNanos = System.nanoTime();
             closeQuietly(client);
         }
     }
 
-    private void stream(Socket client) throws IOException {
-        OutputStream output = new BufferedOutputStream(client.getOutputStream(), CLIENT_BUFFER_BYTES);
-        output.write(STREAM_HEADERS);
-        output.flush();
+    /**
+     * Waits for a frame newer than the moment the request was read and returns exactly that
+     * one JPEG. Because each response contains a single bounded image, the kernel send buffer
+     * can hold at most one frame for this viewer.
+     */
+    private void writeFrame(Socket client) throws IOException {
+        long sequenceAtRequest;
+        synchronized (frameLock) {
+            sequenceAtRequest = frameSequence;
+        }
 
-        long lastSequence = -1L;
-        while (running) {
-            byte[] frame;
-            long sequence;
-            synchronized (frameLock) {
-                while (running && (latestFrame == null || frameSequence == lastSequence)) {
-                    try {
-                        frameLock.wait(1000L);
-                    } catch (InterruptedException e) {
-                        Thread.currentThread().interrupt();
-                        return;
-                    }
-                }
-                if (!running) {
+        byte[] frame;
+        synchronized (frameLock) {
+            while (running && frameSequence == sequenceAtRequest) {
+                try {
+                    frameLock.wait(1000L);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
                     return;
                 }
-                frame = latestFrame;
-                sequence = frameSequence;
             }
-            lastSequence = sequence;
-
-            byte[] partHeader = ("--" + BOUNDARY + "\r\n"
-                    + "Content-Type: image/jpeg\r\n"
-                    + "Content-Length: " + frame.length + "\r\n\r\n")
-                    .getBytes(StandardCharsets.US_ASCII);
-            output.write(partHeader);
-            output.write(frame);
-            output.write(CRLF);
-            output.flush();
+            if (!running || latestFrame == null) {
+                return;
+            }
+            frame = latestFrame;
         }
+
+        writeResponse(client, "200 OK", "image/jpeg", frame);
     }
 
-    private static void writeSimpleResponse(Socket client, String status, String contentType, byte[] body)
+    private static void writeResponse(Socket client, String status, String contentType, byte[] body)
             throws IOException {
-        OutputStream output = client.getOutputStream();
+        OutputStream output = new BufferedOutputStream(client.getOutputStream(), CLIENT_BUFFER_BYTES);
         String headers = "HTTP/1.1 " + status + "\r\n"
                 + "Content-Type: " + contentType + "\r\n"
                 + "Content-Length: " + body.length + "\r\n"
