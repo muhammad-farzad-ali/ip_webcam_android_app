@@ -5,7 +5,7 @@ network. No account, cloud service, ads, or third-party libraries.
 
 ## Use it
 
-1. Install `dist/SimpleWebcam-1.1.apk` on the phone (Android 4.4 KitKat or newer).
+1. Install `dist/SimpleWebcam-1.2.apk` on the phone (Android 4.4 KitKat or newer).
    You may need to allow "Install unknown apps" for the file manager or browser you use to
    open the APK.
 2. Connect the phone and the viewing device to the same strong Wi-Fi network.
@@ -19,6 +19,10 @@ The app keeps the screen awake only while it is streaming.
 ## How it keeps things small and fast
 
 - **One Activity, one tiny server.** No services, settings screens, database, or preferences.
+- **Battery status on screen.** A single line shows the live battery percentage and power
+  state, such as `Battery: 86% - Charging (USB)`, `Full (AC)`, `Plugged in, not charging`, or
+  `On battery`. It uses Android's built-in battery broadcast, so it needs no extra permission
+  and adds no background work while the screen is closed.
 - **Android 4.4+ compatible.** Uses the framework `Camera` API directly and the platform
   `Activity`/Holo theme, with zero app dependencies.
 - **Camera and server startup run off the UI thread.** A dedicated `HandlerThread` binds the
@@ -42,8 +46,8 @@ The app keeps the screen awake only while it is streaming.
 
 ## Project layout
 
-- `app/src/main/java/com/farzad/simplewebcam/MainActivity.java` - UI, permission flow, camera
-  lifecycle, frame encoding, and local address detection.
+- `app/src/main/java/com/farzad/simplewebcam/MainActivity.java` - UI, battery indicator,
+  permission flow, camera lifecycle, frame encoding, and local address detection.
 - `app/src/main/java/com/farzad/simplewebcam/FrameServer.java` - HTTP page and one-shot JPEG
   frame responses.
 - `app/src/main/java/com/farzad/simplewebcam/Nv21Rotator.java` - rotation of NV21 camera frames.
@@ -72,7 +76,8 @@ API 19 and API 23 emulators. Version 1.1 was verified on a real Android 6.0.1 SM
 install, runtime camera permission, Start/Stop, Home/relaunch, browser display with automatic
 resume after restart, and USB-forwarded streaming at about 8.4 fps with 288x352 JPEG frames
 averaging roughly 3 KB each. On a weak Wi-Fi link it degraded to about 1 fps without building
-a multi-frame backlog, so video latency stays bounded.
+a multi-frame backlog, so video latency stays bounded. Version 1.2 adds the live battery and
+power-status line, verified against the phone's reported battery level and charging state.
 
 ### If the video is slow or delayed
 
