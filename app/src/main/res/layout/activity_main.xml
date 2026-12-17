@@ -33,6 +33,15 @@
             android:textIsSelectable="true"
             android:textSize="16sp" />
 
+        <TextView
+            android:id="@+id/battery"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="@string/battery_loading"
+            android:textColor="#444444"
+            android:textSize="14sp" />
+
         <Button
             android:id="@+id/toggle"
             android:layout_width="match_parent"

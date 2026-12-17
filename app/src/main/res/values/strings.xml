@@ -19,4 +19,18 @@
     <string name="status_camera_error_detail">Could not start the camera: %1$s</string>
     <string name="status_streaming">Open in a browser on the same Wi-Fi:\n%1$s</string>
     <string name="status_streaming_no_wifi">Streaming, but no local Wi-Fi address was found. Connect this phone to Wi-Fi.</string>
+
+    <string name="battery_loading">Battery: …</string>
+    <string name="battery_status">Battery: %1$d%% - %2$s</string>
+    <string name="battery_status_unknown">Battery level unavailable - %1$s</string>
+    <string name="power_charging">Charging</string>
+    <string name="power_charging_source">Charging (%1$s)</string>
+    <string name="power_full">Full</string>
+    <string name="power_full_source">Full (%1$s)</string>
+    <string name="power_plugged_not_charging">Plugged in, not charging</string>
+    <string name="power_on_battery">On battery</string>
+    <string name="power_source_ac">AC</string>
+    <string name="power_source_usb">USB</string>
+    <string name="power_source_wireless">Wireless</string>
+    <string name="power_source_other">external power</string>
 </resources>

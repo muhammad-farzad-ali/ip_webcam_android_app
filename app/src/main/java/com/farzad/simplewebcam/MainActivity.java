@@ -2,11 +2,16 @@ package com.farzad.simplewebcam;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.graphics.ImageFormat;
 import android.graphics.Rect;
 import android.graphics.YuvImage;
 import android.hardware.Camera;
+import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -55,7 +60,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     private PreviewLayout previewContainer;
     private TextView statusView;
+    private TextView batteryView;
     private Button toggleButton;
+    private boolean batteryReceiverRegistered;
 
     private Handler mainHandler;
     private HandlerThread cameraThread;
@@ -85,6 +92,13 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         }
     };
 
+    private final BroadcastReceiver batteryReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            updateBatteryStatus(intent);
+        }
+    };
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -93,6 +107,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         previewContainer = (PreviewLayout) findViewById(R.id.preview_container);
         SurfaceView previewView = (SurfaceView) findViewById(R.id.preview);
         statusView = (TextView) findViewById(R.id.status);
+        batteryView = (TextView) findViewById(R.id.battery);
         toggleButton = (Button) findViewById(R.id.toggle);
 
         previewView.getHolder().addCallback(this);
@@ -110,11 +125,88 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
 
     @Override
+    protected void onStart() {
+        super.onStart();
+        registerBatteryReceiver();
+    }
+
+    @Override
     protected void onStop() {
+        unregisterBatteryReceiver();
         if (state != STATE_STOPPED) {
             stopStreaming(R.string.status_stopping);
         }
         super.onStop();
+    }
+
+    private void registerBatteryReceiver() {
+        if (batteryReceiverRegistered) {
+            return;
+        }
+        IntentFilter filter = new IntentFilter(Intent.ACTION_BATTERY_CHANGED);
+        Intent sticky;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            sticky = registerReceiver(batteryReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            sticky = registerReceiver(batteryReceiver, filter);
+        }
+        batteryReceiverRegistered = true;
+        if (sticky != null) {
+            updateBatteryStatus(sticky);
+        }
+    }
+
+    private void unregisterBatteryReceiver() {
+        if (batteryReceiverRegistered) {
+            unregisterReceiver(batteryReceiver);
+            batteryReceiverRegistered = false;
+        }
+    }
+
+    private void updateBatteryStatus(Intent intent) {
+        int level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
+        int scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1);
+        int status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1);
+        int plugged = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0);
+        String power = describePowerStatus(status, plugged);
+
+        if (level < 0 || scale <= 0) {
+            batteryView.setText(getString(R.string.battery_status_unknown, power));
+        } else {
+            int percent = Math.max(0, Math.min(100, (level * 100 + scale / 2) / scale));
+            batteryView.setText(getString(R.string.battery_status, percent, power));
+        }
+    }
+
+    private String describePowerStatus(int status, int plugged) {
+        String source = powerSource(plugged);
+        if (status == BatteryManager.BATTERY_STATUS_CHARGING) {
+            return source == null
+                    ? getString(R.string.power_charging)
+                    : getString(R.string.power_charging_source, source);
+        }
+        if (status == BatteryManager.BATTERY_STATUS_FULL) {
+            return source == null
+                    ? getString(R.string.power_full)
+                    : getString(R.string.power_full_source, source);
+        }
+        if (plugged != 0) {
+            return getString(R.string.power_plugged_not_charging);
+        }
+        return getString(R.string.power_on_battery);
+    }
+
+    private String powerSource(int plugged) {
+        switch (plugged) {
+            case BatteryManager.BATTERY_PLUGGED_AC:
+                return getString(R.string.power_source_ac);
+            case BatteryManager.BATTERY_PLUGGED_USB:
+                return getString(R.string.power_source_usb);
+            case BatteryManager.BATTERY_PLUGGED_WIRELESS:
+                return getString(R.string.power_source_wireless);
+            default:
+                return plugged != 0 ? getString(R.string.power_source_other) : null;
+        }
     }
 
     @Override
