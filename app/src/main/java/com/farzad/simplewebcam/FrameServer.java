@@ -22,6 +22,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  * <ul>
  *     <li>{@code GET /} serves a page that requests one JPEG at a time.</li>
  *     <li>{@code GET /frame} waits for the next camera frame and serves that single JPEG.</li>
+ *     <li>{@code GET /battery} serves the latest battery/power-status line as plain text.</li>
  * </ul>
  *
  * <p>The browser requests its next frame only after the previous image has finished loading,
@@ -36,9 +37,14 @@ final class FrameServer {
                     + "<title>Simple Webcam</title>"
                     + "<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}"
                     + "img{position:absolute;top:0;left:0;width:100%;height:100%;"
-                    + "object-fit:contain;opacity:0}</style>"
+                    + "object-fit:contain;opacity:0}"
+                    + "#battery{position:absolute;top:10px;left:10px;right:10px;z-index:2;"
+                    + "padding:6px 10px;background:rgba(0,0,0,.55);color:#fff;"
+                    + "font:14px sans-serif;text-align:center;border-radius:4px;"
+                    + "pointer-events:none}</style>"
                     + "</head><body>"
                     + "<img id=\"a\" alt=\"Live camera stream\"><img id=\"b\" alt=\"\">"
+                    + "<div id=\"battery\">Battery: ...</div>"
                     + "<script>(function(){"
                     + "var i=[document.getElementById('a'),document.getElementById('b')],f=0;"
                     + "function load(){i[1-f].src='/frame?t='+Date.now();}"
@@ -47,6 +53,12 @@ final class FrameServer {
                     + "i[0].onload=show;i[0].onerror=retry;"
                     + "i[1].onload=show;i[1].onerror=retry;"
                     + "load();"
+                    + "var bat=document.getElementById('battery');"
+                    + "function battery(){var x=new XMLHttpRequest();"
+                    + "x.open('GET','/battery?t='+Date.now(),true);"
+                    + "x.onload=function(){if(x.status===200)bat.textContent=x.responseText;};"
+                    + "x.send();}"
+                    + "battery();setInterval(battery,5000);"
                     + "})();</script></body></html>";
 
     private static final byte[] PAGE_BYTES = PAGE.getBytes(StandardCharsets.US_ASCII);
@@ -72,6 +84,7 @@ final class FrameServer {
 
     private volatile boolean running;
     private volatile long lastClientActivityNanos;
+    private volatile String batteryStatus = "Battery: ...";
     private ServerSocket serverSocket;
     private Thread acceptThread;
     private byte[] latestFrame;
@@ -182,6 +195,12 @@ final class FrameServer {
         return idleNanos >= 0L && idleNanos < CLIENT_GRACE_NANOS;
     }
 
+    void setBatteryStatus(String status) {
+        if (status != null && !status.isEmpty()) {
+            batteryStatus = status;
+        }
+    }
+
     void publishFrame(byte[] jpeg) {
         if (jpeg == null) {
             return;
@@ -264,6 +283,9 @@ final class FrameServer {
                 writeResponse(client, "200 OK", "text/html; charset=utf-8", PAGE_BYTES);
             } else if ("/frame".equals(path)) {
                 writeFrame(client);
+            } else if ("/battery".equals(path)) {
+                writeResponse(client, "200 OK", "text/plain; charset=utf-8",
+                        batteryStatus.getBytes(StandardCharsets.UTF_8));
             } else {
                 writeResponse(client, "404 Not Found", "text/plain; charset=utf-8", NOT_FOUND_BYTES);
             }

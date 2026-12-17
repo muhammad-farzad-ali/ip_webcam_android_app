@@ -32,6 +32,8 @@ public final class FrameServerTest {
                 assertTrue(response.contains("Content-Type: text/html; charset=utf-8\r\n"));
                 assertTrue(response.contains("<img id=\"a\""));
                 assertTrue(response.contains("/frame?t="));
+                assertTrue(response.contains("id=\"battery\""));
+                assertTrue(response.contains("/battery?t="));
                 assertTrue(response.contains("Content-Length: "));
             }
 
@@ -44,6 +46,26 @@ public final class FrameServerTest {
                 send(socket, "POST / HTTP/1.1\r\nHost: test\r\nContent-Length: 0\r\n\r\n");
                 assertTrue(readUntilEof(socket).startsWith("HTTP/1.1 405 Method Not Allowed\r\n"));
             }
+        } finally {
+            server.stop();
+        }
+    }
+
+    @Test(timeout = 15000)
+    public void servesTheLatestBatteryStatusAsPlainText() throws Exception {
+        int port = findFreePort();
+        FrameServer server = new FrameServer(port);
+        server.start();
+        try {
+            server.setBatteryStatus("Battery: 79% - Charging (USB)");
+            String first = fetchText(port, "/battery?ignored=1");
+            assertTrue(first.startsWith("HTTP/1.1 200 OK\r\n"));
+            assertTrue(first.contains("Content-Type: text/plain; charset=utf-8\r\n"));
+            assertTrue(first.endsWith("\r\n\r\nBattery: 79% - Charging (USB)"));
+
+            server.setBatteryStatus("Battery: 78% - On battery");
+            String second = fetchText(port, "/battery");
+            assertTrue(second.endsWith("\r\n\r\nBattery: 78% - On battery"));
         } finally {
             server.stop();
         }
@@ -230,6 +252,13 @@ public final class FrameServerTest {
                 fail("Timed out waiting for hasClients() == " + expected);
             }
             Thread.sleep(10L);
+        }
+    }
+
+    private static String fetchText(int port, String path) throws IOException {
+        try (Socket socket = connect(port)) {
+            send(socket, "GET " + path + " HTTP/1.1\r\nHost: test\r\n\r\n");
+            return readUntilEof(socket);
         }
     }
 
