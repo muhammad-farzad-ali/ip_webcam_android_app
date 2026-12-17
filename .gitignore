@@ -11,6 +11,3 @@ captures/
 
 # Local tool downloads
 gradle-8.9-bin.zip
-
-# Packaged APKs are generated locally
-dist/
