@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Simple Webcam</string>
+
+    <string name="start">Start</string>
+    <string name="stop">Stop</string>
+    <string name="starting">Starting…</string>
+
+    <string name="status_stopped">Stopped. Connect this phone and the viewing device to the same Wi-Fi, then tap Start.</string>
+    <string name="status_starting">Starting camera…</string>
+    <string name="status_stopping">Stopped.</string>
+    <string name="status_permission_request">Waiting for camera permission…</string>
+    <string name="status_permission_denied">Camera permission is required to stream.</string>
+    <string name="status_preview_not_ready">Camera preview is not ready yet. Try again.</string>
+    <string name="status_no_rear_camera">No rear camera was found on this device.</string>
+    <string name="status_port_in_use">Port %1$d is already in use. Close the app using it and try again.</string>
+    <string name="status_server_error">Could not start the web server: %1$s</string>
+    <string name="status_camera_error">Could not start the camera. It may be in use by another app.</string>
+    <string name="status_camera_error_detail">Could not start the camera: %1$s</string>
+    <string name="status_streaming">Open in a browser on the same Wi-Fi:\n%1$s</string>
+    <string name="status_streaming_no_wifi">Streaming, but no local Wi-Fi address was found. Connect this phone to Wi-Fi.</string>
+</resources>
