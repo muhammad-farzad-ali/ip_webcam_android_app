@@ -21,8 +21,9 @@ The app keeps the screen awake only while it is streaming.
 - **One Activity, one tiny server.** No services, settings screens, database, or preferences.
 - **Android 4.4+ compatible.** Uses the framework `Camera` API directly and the platform
   `Activity`/Holo theme, with zero app dependencies.
-- **Camera work runs off the UI thread.** A dedicated `HandlerThread` opens the camera and
-  receives preview callbacks. Encoding therefore never blocks the preview or buttons.
+- **Camera and server startup run off the UI thread.** A dedicated `HandlerThread` binds the
+  server, opens the camera, and receives preview callbacks. Encoding therefore never blocks
+  the preview or buttons, and binding a socket never trips Android's main-thread network check.
 - **Modest preview size.** Picks the largest even camera size that fits within 640x480, or the
   smallest available if the camera offers nothing that small.
 - **At most 10 frames per second.** Frames are skipped when 100 ms has not passed since the last

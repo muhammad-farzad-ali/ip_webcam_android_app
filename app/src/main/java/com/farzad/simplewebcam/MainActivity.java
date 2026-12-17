@@ -177,16 +177,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         }
 
         int displayDegrees = displayDegrees(getWindowManager().getDefaultDisplay().getRotation());
-        MjpegServer newServer = new MjpegServer(PORT);
-        try {
-            newServer.start();
-        } catch (BindException e) {
-            statusView.setText(getString(R.string.status_port_in_use, PORT));
-            return;
-        } catch (IOException e) {
-            statusView.setText(getString(R.string.status_server_error, describe(e)));
-            return;
-        }
+        final MjpegServer newServer = new MjpegServer(PORT);
 
         final int session = ++sessionId;
         final int selectedCamera = cameraId;
@@ -228,7 +219,20 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private void startCameraOnWorker(int session, int cameraId, int displayDegrees,
             SurfaceHolder holder, MjpegServer newServer) {
         releaseCameraOnWorker();
-        Camera opened = null;
+
+        // Binding a ServerSocket on the main thread throws NetworkOnMainThreadException, so the
+        // server is started here on the camera worker. This also keeps startup off the UI thread.
+        try {
+            newServer.start();
+        } catch (BindException e) {
+            postCameraStartFailed(session, getString(R.string.status_port_in_use, PORT));
+            return;
+        } catch (IOException e) {
+            postCameraStartFailed(session, getString(R.string.status_server_error, describe(e)));
+            return;
+        }
+
+        cameraServer = newServer;
         try {
             if (holder == null) {
                 throw new IllegalStateException("Preview surface is not available");
@@ -237,19 +241,20 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             Camera.CameraInfo info = new Camera.CameraInfo();
             Camera.getCameraInfo(cameraId, info);
 
-            opened = Camera.open(cameraId);
-            Camera.Parameters parameters = opened.getParameters();
+            camera = Camera.open(cameraId);
+            Camera activeCamera = camera;
+            Camera.Parameters parameters = activeCamera.getParameters();
             Camera.Size size = choosePreviewSize(parameters.getSupportedPreviewSizes());
             if (size == null) {
                 throw new IllegalStateException("No usable preview size");
             }
             parameters.setPreviewFormat(ImageFormat.NV21);
             parameters.setPreviewSize(size.width, size.height);
-            opened.setParameters(parameters);
+            activeCamera.setParameters(parameters);
 
             int rotation = ((info.orientation - displayDegrees) % 360 + 360) % 360;
-            opened.setDisplayOrientation(rotation);
-            opened.setPreviewDisplay(holder);
+            activeCamera.setDisplayOrientation(rotation);
+            activeCamera.setPreviewDisplay(holder);
 
             int frameBytes = size.width * size.height * ImageFormat.getBitsPerPixel(ImageFormat.NV21) / 8;
             if (frameBytes <= 0) {
@@ -261,45 +266,24 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             frameRotation = rotation;
             rotatedBuffer = rotation == 0 ? null : new byte[frameBytes];
             lastFrameTime = 0L;
-            camera = opened;
-            cameraServer = newServer;
 
-            opened.addCallbackBuffer(new byte[frameBytes]);
-            opened.setPreviewCallbackWithBuffer(this);
-            opened.startPreview();
+            activeCamera.addCallbackBuffer(new byte[frameBytes]);
+            activeCamera.setPreviewCallbackWithBuffer(this);
+            activeCamera.startPreview();
 
             boolean swapped = rotation == 90 || rotation == 270;
             int outputWidth = swapped ? size.height : size.width;
             int outputHeight = swapped ? size.width : size.height;
             postCameraStarted(session, outputWidth, outputHeight);
         } catch (Exception e) {
-            String detail = e.getMessage();
-            if (opened != null) {
-                try {
-                    opened.setPreviewCallbackWithBuffer(null);
-                } catch (RuntimeException ignored) {
-                    // The camera may already be in a failed state.
-                }
-                try {
-                    opened.stopPreview();
-                } catch (RuntimeException ignored) {
-                    // The camera may already be in a failed state.
-                }
-                try {
-                    opened.release();
-                } catch (RuntimeException ignored) {
-                    // Nothing more can be done for a broken camera.
-                }
-            }
-            camera = null;
-            cameraServer = null;
-            rotatedBuffer = null;
-            postCameraStartFailed(session, detail);
+            releaseCameraOnWorker();
+            postCameraStartFailed(session, getString(R.string.status_camera_error_detail, describe(e)));
         }
     }
 
     private void releaseCameraOnWorker() {
         Camera activeCamera = camera;
+        MjpegServer activeServer = cameraServer;
         camera = null;
         cameraServer = null; // Stop accepting frames into the server before tearing the camera down.
         rotatedBuffer = null;
@@ -322,6 +306,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 // Nothing more can be done for a broken camera.
             }
         }
+        if (activeServer != null) {
+            // Usually the UI thread already stopped the server. This also covers a stop request
+            // that raced ahead of the worker's server.start() call.
+            activeServer.stop();
+        }
     }
 
     private void postCameraStarted(final int session, final int outputWidth, final int outputHeight) {
@@ -341,7 +330,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         });
     }
 
-    private void postCameraStartFailed(final int session, final String detail) {
+    private void postCameraStartFailed(final int session, final String message) {
         mainHandler.post(new Runnable() {
             @Override
             public void run() {
@@ -357,10 +346,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 toggleButton.setEnabled(true);
                 toggleButton.setText(R.string.start);
-                if (detail == null || detail.isEmpty()) {
+                if (message == null || message.isEmpty()) {
                     statusView.setText(R.string.status_camera_error);
                 } else {
-                    statusView.setText(getString(R.string.status_camera_error_detail, detail));
+                    statusView.setText(message);
                 }
             }
         });
