@@ -60,6 +60,12 @@ The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`. The pac
 `dist/` is debug-signed, which is fine for sideloading. For public distribution, rebuild a
 release variant with your own signing key.
 
+`./gradlew test` covers NV21 rotation in all directions/round trips, the page and error routes,
+MJPEG frame framing, a slow-viewer burst, server restart, and port release. The app was also
+exercised end to end on Android 4.4.2 (API 19) and Android 6.0 (API 23) emulators with an
+emulated rear camera: install, Android 6 camera permission prompt, Start/Stop, Home/relaunch,
+restart, 480x640 JPEG output, concurrent viewers, and display in a real browser.
+
 ## Limits by design
 
 - Streaming runs only while the app is open and the screen is kept on; there is no background
